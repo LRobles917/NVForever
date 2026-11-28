@@ -221,6 +221,7 @@ mod settings;
 mod iron_sights;
 mod head_bob;
 mod view_sway;
+mod plain_bob;
 mod weapon_lower;
 mod sprint_view;
 mod setup;

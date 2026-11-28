@@ -69,6 +69,7 @@ use crate::idles::{IdleSlot, PlayerIdles};
 use crate::sky::{Sun, ARMS_LAYER, BODY_LAYER, SHADOW_LAYER};
 use crate::world::WorldRoot;
 use crate::view_sway::{SwayInput, SwayPose, ViewSway};
+use crate::plain_bob::{PlainBob, PlainBobInput, PlainBobPose};
 use crate::weapon_lower::{LowerInput, WeaponLower};
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::light::CascadeShadowConfigBuilder;
@@ -1210,6 +1211,9 @@ struct Motion {
     /// The camera's bob: first person's, and the third-person pivot's smoothing
     /// (`head_bob.rs`).
     head: crate::head_bob::HeadBob,
+    /// The plain bob of the arms and the view where the movement clips leave them still
+    /// (`plain_bob.rs`).
+    plain: PlainBob,
     /// The last times (seconds of the game's clock) the sway moved the first-person arms and
     /// the head moved the view off the clips' pose (the exit summary, a smoke check).
     moved_at: [Option<f32>; 2],
@@ -1281,6 +1285,7 @@ impl Default for Motion {
             velocity: Vec2::ZERO,
             sway: ViewSway::default(),
             head: crate::head_bob::HeadBob::default(),
+            plain: PlainBob::default(),
             moved_at: [None; 2],
             lower: WeaponLower::default(),
             sprint: crate::sprint_view::SprintView::default(),
@@ -1895,6 +1900,7 @@ fn report(mut exit: MessageReader<AppExit>, body: Res<PlayerBody>) {
             m.moved_at[0].map_or("never".to_string(), |t| format!("at {t:.1} s")),
             m.moved_at[1].map_or("never".to_string(), |t| format!("at {t:.1} s"))
         );
+        info!("player plain bob summary: {}", m.plain.summary());
         info!("player body summary: weapon lowering {}, lowered {} times, most {:.2}", if body.weapon_lower { "on" } else { "off" }, m.lower.times, m.lower.peak);
     }
 }
@@ -2512,6 +2518,9 @@ struct Posed<'a> {
     pipboy: Option<f32>,
     /// The sway of the arms (first person, `view_sway.rs`).
     sway: SwayPose,
+    /// The plain bob's offsets (first person, `plain_bob.rs`): never with the sway, the
+    /// two gates being complementary (`state.weapon_sway`).
+    bob: PlainBobPose,
     /// True iron sights (first person, `iron_sights.rs`): how far in (0–1), and the
     /// view's direction in the rig's model space.
     sights: Option<(f32, Vec3)>,
@@ -2546,7 +2555,7 @@ fn ease_pipboy_layer(a:&mut Animator,time:f32) {
 /// would do by itself [hypothesis: the clips of the opening share track priorities with
 /// the standing idle, so both cannot play; idles.md §4].
 fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &mut ActorCtx, (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>)) -> Option<(Vec3, Option<Quat>)> {
-    let Posed { root, look_pitch, special, sequences, sequence_dt, pipboy_dt, pipboy, sway, sights } = posed;
+    let Posed { root, look_pitch, special, sequences, sequence_dt, pipboy_dt, pipboy, sway, bob, sights } = posed;
     rig.carry = None;
     let pipboy = pipboy.filter(|_| rig.view == View::First).and_then(|t| Some((rig.clip(ctx, ClipKey::PipBoy(f.female))?, t)));
     let draw = rig.clip(ctx, ClipKey::Equip(f.stance, f.prefix, true));
@@ -3131,6 +3140,20 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         let posed = a.locals[t];
         a.locals[t].rotation = sway.rotation * posed.rotation;
         a.locals[t].translation = sway.rotation * posed.translation + sway.offset;
+    }
+    // The plain bob (`plain_bob.rs`) moves the arms' and the camera node's own places,
+    // the space the clips' tracks pose them in, without turning them. It runs only with
+    // Weapon Inertia off and the sway only with it on (the gates are complementary,
+    // `state.weapon_sway` and its negation), so the two never stack; after a switch of
+    // the setting the sway's fade-out tail can linger a moment into the bob's fade-in,
+    // both easing the same node without a jump.
+    if bob != PlainBobPose::NONE {
+        if let Some(t) = rig.translate {
+            a.locals[t].translation += bob.arms;
+        }
+        if let Some(c) = rig.camera {
+            a.locals[c].translation += bob.view;
+        }
     }
     a.apply(transforms);
     if let Ok(mut t) = transforms.get_mut(rig.root) {
@@ -3998,7 +4021,7 @@ fn drive_body(
     let (sprint_share, winded) = stance_motion.as_deref().map_or((0.0, 0.0), |s| (s.sprint_share, s.winded));
     let lean = if third_view { crate::sprint_view::lean(sprint_share) } else { Quat::IDENTITY };
     let root = Transform { translation: Vec3::from_array(feet) - sink, rotation: Quat::from_rotation_z(-player.heading) * lean, scale: Vec3::splat(body.scale * script_scale) };
-    let third = Posed { root, look_pitch: player.pitch, special: &idles.third, sequences: &sequences.third, sequence_dt: dt, pipboy_dt: 0.0, pipboy: None, sway: SwayPose::NONE, sights: None };
+    let third = Posed { root, look_pitch: player.pitch, special: &idles.third, sequences: &sequences.third, sequence_dt: dt, pipboy_dt: 0.0, pipboy: None, sway: SwayPose::NONE, bob: PlainBobPose::NONE, sights: None };
     let third_eye = pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents)).map(|(e, _)| e + eye_sink);
     // The third-person body's melee attack clip carries the player by its root's travel
     // (actors.md §8.13), turned by the heading and scaled with the body.
@@ -4103,6 +4126,40 @@ fn drive_body(
         at = [at[0] + o.x, at[1] + o.y, at[2] + o.z];
         moved[1] = o != Vec3::ZERO;
     }
+    // The plain bob (`plain_bob.rs`): with Weapon Inertia off the movement clips own the
+    // arms' bob, and the crippled leg's hurt clips and the unarmed ones leave
+    // `Bip01 Translate` still (issues #4940, #4682). Where an active movement clip moves
+    // that node the clips' own bob shows and this stands aside; elsewhere it plays their
+    // curve at their phase (family-wide: limping or not, whatever is in the hands). The
+    // sway above runs only with `state.weapon_sway` and this only without it, so the two
+    // never stack (see `pose_rig`).
+    let bob = body.first.as_ref().map_or(PlainBobPose::NONE, |f| {
+        let mut moving = false;
+        let mut still = true;
+        for l in f.animator.layers.iter().filter(|l| (TAG_MOVE..TAG_MOVE + 2).contains(&l.tag) && l.weight > 0.0 && l.ease > 0.0) {
+            moving = true;
+            still &= !l.clip.moves("Bip01 Translate");
+        }
+        let v = m.velocity;
+        let across = v.x.abs() + v.y.abs();
+        m.plain.first_person(PlainBobInput {
+            dt,
+            speed: m.speed,
+            phase: f.animator.phase,
+            strafe: if across > 1.0 { v.x.abs() / across } else { 0.0 },
+            airborne: m.falling,
+            sneaking: stance == Stance::Sneak,
+            on: !state.weapon_sway
+                && !third_view
+                && idles.held.is_none()
+                && !idles.first.covers()
+                && pipboy.is_none()
+                && frame.stance == Stance::Stand
+                && !frame.toddler
+                && moving
+                && still,
+        })
+    });
     for (at, moved) in m.moved_at.iter_mut().zip(moved) {
         if moved {
             *at = Some(time.elapsed_secs());
@@ -4201,7 +4258,7 @@ fn drive_body(
     } else {
         0.0
     };
-    let first = Posed { root: Transform { translation: Vec3::from_array(at), rotation: Quat::from_rotation_z(-held), ..root }, look_pitch: pitch, special: &idles.first, sequences: &sequences.first, sequence_dt: dt.max(sequences.first_menu_dt), pipboy_dt, pipboy, sway, sights };
+    let first = Posed { root: Transform { translation: Vec3::from_array(at), rotation: Quat::from_rotation_z(-held), ..root }, look_pitch: pitch, special: &idles.first, sequences: &sequences.first, sequence_dt: dt.max(sequences.first_menu_dt), pipboy_dt, pipboy, sway, bob, sights };
     // With movement inertia the arms' looping clips have their seams smoothed (the idle's
     // hand turned back in one frame at each loop; `nvf_assets::anim_blend` `Seams`).
     if let Some(f) = body.first.as_mut() {

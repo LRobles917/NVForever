@@ -313,6 +313,7 @@ fn pose_frame_with_pipboy_dt(
                 pipboy_dt,
                 pipboy,
                 sway: SwayPose::NONE,
+                bob: PlainBobPose::NONE,
                 sights: None,
             },
             &mut ctx,

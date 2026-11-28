@@ -244,6 +244,11 @@ fn track_finite(t: &TransformTrack) -> bool {
 /// reach 2.9e6], so a bound on them refuses good files.
 const MAX_FREQUENCY: f32 = 1e3;
 
+/// How far a node's translation must vary over a clip's cycle for the clip to count as
+/// moving it ([`Clip::moves`]), units: small enough for the bob's own hundredths, big
+/// enough that a track's rounding noise is still.
+const MOVES_EPSILON: f32 = 0.01;
+
 /// Why a transform track cannot be played, if it cannot: a number that is not finite.
 fn track_fault(t: &TransformTrack) -> Option<&'static str> {
     (!track_finite(t)).then_some("a key is not a finite number")
@@ -425,6 +430,26 @@ impl Clip {
             (Some(a), Some(b)) => b - a,
             _ => Vec2::ZERO,
         }
+    }
+
+    /// Whether the clip moves the named node's TRANSLATION over its cycle: the track's
+    /// translation varies more than `MOVES_EPSILON` units from where it starts, sampled
+    /// at 65 even points of `start..stop` (the spline-compressed tracks evaluate through
+    /// the same [`TransformTrack::translation`]). Rotation alone does not count: the bob
+    /// this serves (nvforever `plain_bob.rs`) moves translations only. False without a
+    /// track for the node, and for a track that is static or keys one place all cycle
+    /// (`1hpforward.kf`'s `Bip01 Rotate` keys zero-value rotations [observed: `fnvtool
+    /// nif decode` of `meshes\characters\_1stperson\locomotion\1hpforward.kf` from
+    /// `Fallout - Meshes.bsa`, 2026-11-28]).
+    pub fn moves(&self, node: &str) -> bool {
+        let Some((_, t)) = self.tracks.iter().find(|(n, _)| n == node) else {
+            return false;
+        };
+        let first = t.translation.sample(self.start);
+        (1..=64).any(|k| {
+            let at = t.translation.sample(self.start + (self.stop - self.start) * k as f32 / 64.0);
+            matches!((at, first), (Some(p), Some(q)) if p.iter().zip(q).any(|(u, v)| (u - v).abs() > MOVES_EPSILON))
+        })
     }
 
     /// The transform track of the accumulation root, if one drives it.
@@ -1771,6 +1796,38 @@ mod tests {
             free_visibility: Vec::new(),
             lights: Vec::new(),
         })
+    }
+
+    #[test]
+    fn a_clip_that_leaves_a_node_still_does_not_move_it() {
+        let still = track(Channel::Static(Some([0.0, 0.0, 60.0])), Channel::Static(None));
+        let c = clip(1.0, vec![("Bip01 Translate", still)]);
+        assert!(!c.moves("Bip01 Translate"), "a static track");
+        // Keys that hold one place all cycle (the `Bip01 Rotate` zero-value keys of
+        // `1hpforward.kf`): no motion.
+        let keyed = Channel::Keys(Keys { kind: KeyKind::Linear, keys: vec![key3(0.0, [0.0, 0.0, 60.0]), key3(1.0, [0.0, 0.0, 60.0])] });
+        let c = clip(1.0, vec![("Bip01 Translate", track(keyed, Channel::Static(None)))]);
+        assert!(!c.moves("Bip01 Translate"), "keys without motion");
+        let c = clip(1.0, Vec::new());
+        assert!(!c.moves("Bip01 Translate"), "no track for the node");
+    }
+
+    #[test]
+    fn a_clip_moves_a_node_only_by_its_translation() {
+        let moving = Channel::Keys(Keys {
+            kind: KeyKind::Linear,
+            keys: vec![key3(0.0, [0.0, 0.0, 60.0]), key3(0.5, [0.45, 0.0, 59.9]), key3(1.0, [0.0, 0.0, 60.0])],
+        });
+        let c = clip(1.0, vec![("Bip01 Translate", track(moving, Channel::Static(None)))]);
+        assert!(c.moves("Bip01 Translate"), "its translation swings");
+        // A turn alone is not motion here (the bob moves translations only).
+        let turn = |w: f32, z: f32| Key { time: 0.5, value: [w, 0.0, 0.0, z], forward: [0.0; 4], backward: [0.0; 4], tbc: [0.0; 3] };
+        let rotating = Channel::Keys(Keys {
+            kind: KeyKind::Linear,
+            keys: vec![turn(1.0, 0.0), turn(std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2)],
+        });
+        let c = clip(1.0, vec![("Bip01 Translate", track(Channel::Static(Some([0.0, 0.0, 60.0])), rotating))]);
+        assert!(!c.moves("Bip01 Translate"), "a rotation is not a move");
     }
 
     /// Nodes 1 `Bip01`, 2 `Bip01 NonAccum`, 3 `Other`; node 0 is the actor's root.

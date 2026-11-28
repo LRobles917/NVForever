@@ -54,6 +54,34 @@ fn node(name: u32, children: &[u32], z: f32) -> Vec<u8> {
 }
 
 fn clip(target: &str) -> Vec<u8> {
+    let mut interpolator = Vec::new();
+    floats(&mut interpolator, &[0.0, 0.0, 70.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    words(&mut interpolator, &[u32::MAX]); // static transform, no key data
+    nif(&[("NiControllerSequence", sequence()), ("NiTransformInterpolator", interpolator)], &["OwnedOverlay", target])
+}
+
+/// A clip whose `target` node's translation follows `keys` (time, x, y, z; linear), as
+/// the first-person movement clips' own tracks do.
+fn keyed(target: &str, keys: &[(f32, [f32; 3])]) -> Vec<u8> {
+    let mut interpolator = Vec::new();
+    floats(&mut interpolator, &[0.0, 0.0, 60.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    words(&mut interpolator, &[2]); // the keys' block
+    let mut data = Vec::new();
+    words(&mut data, &[0]); // no rotation keys
+    words(&mut data, &[keys.len() as u32, 1]); // translation keys, linear
+    for &(t, v) in keys {
+        floats(&mut data, &[t, v[0], v[1], v[2]]);
+    }
+    words(&mut data, &[0]); // no scale keys
+    nif(
+        &[("NiControllerSequence", sequence()), ("NiTransformInterpolator", interpolator), ("NiTransformData", data)],
+        &["OwnedOverlay", target],
+    )
+}
+
+/// The `NiControllerSequence` both clip builders wrap: one controlled block on the
+/// target's node name (string 1), a 0.7 s loop.
+fn sequence() -> Vec<u8> {
     let mut sequence = Vec::new();
     words(&mut sequence, &[0, 1, 1, 1, u32::MAX]); // name, count, growth, interpolator, controller
     sequence.push(50); // priority
@@ -63,10 +91,7 @@ fn clip(target: &str) -> Vec<u8> {
     floats(&mut sequence, &[1.0, 0.0, 0.7]);
     words(&mut sequence, &[u32::MAX, u32::MAX]); // manager, accumulation root
     sequence.extend(0u16.to_le_bytes());
-    let mut interpolator = Vec::new();
-    floats(&mut interpolator, &[0.0, 0.0, 70.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    words(&mut interpolator, &[u32::MAX]); // static transform, no key data
-    nif(&[("NiControllerSequence", sequence), ("NiTransformInterpolator", interpolator)], &["OwnedOverlay", target])
+    sequence
 }
 
 fn plugin() -> Vec<u8> {
@@ -97,6 +122,12 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_files(&[])
+    }
+
+    /// A fixture with extra files under the rig's folder (`meshes/`): the movement clips
+    /// of the plain bob's tests, written before the VFS opens (it lists the folder).
+    fn with_files(extra: &[(&str, Vec<u8>)]) -> Self {
         use crate::outfits::tests::{asset_fixture, empty_world_data, OTHER};
         use crate::residents::{Clock, Residents};
         let (mut app, files) = asset_fixture();
@@ -109,6 +140,11 @@ impl Fixture {
         std::fs::write(dir.join("meshes/OwnedThird.kf"), clip("Root")).unwrap();
         // The standing idle both rigs play by themselves (on the weapon's node only).
         std::fs::write(dir.join("meshes/mtidle.kf"), clip("Weapon")).unwrap();
+        for (name, bytes) in extra {
+            let path = dir.join("meshes").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
         app.insert_resource(nvf_assets::GameData::new(Arc::new(fnv_vfs::Vfs::open(dir, &[]).unwrap()), old.schema.clone()));
 
         let plugins = Box::leak(vec![fnv_esm::Plugin::parse(&plugin(), "OwnedCamera.esm".into()).unwrap()].into_boxed_slice());
@@ -184,6 +220,11 @@ impl Fixture {
     fn held(&self) -> bool { self.app.world().resource::<PlayerSeat>().hold.is_some() }
     fn feet(&self) -> [f32; 3] { self.app.world().resource::<PhysState>().player.as_ref().unwrap().feet }
     fn forward(&mut self) { self.app.world_mut().resource_mut::<MoveIntent>().forward = 1.0; }
+    /// Walk (not run) ahead: the walk's movement clips and speed.
+    fn walk(&mut self) {
+        let mut i = self.app.world_mut().resource_mut::<MoveIntent>();
+        (i.forward, i.walk) = (1.0, true);
+    }
     fn moves(&self) -> u64 { self.app.world().resource::<nvf_play::phys_load::PhysLoad>().moves }
 }
 
@@ -342,4 +383,88 @@ fn advanced_movement_switched_off_leaves_the_arms_and_the_view_to_the_clips() {
     }
     let from = exact_from.expect("switched off, the arms and the view end exactly as the clips put them");
     assert!(from < 300 + 600, "within ten seconds of the switch: frame {from}");
+}
+
+/// Walking `frames` frames of 1/60 s: the arms node's sideways and vertical ranges (the
+/// local translation of `Bip01 Translate`) and the eye's height's range over the frames.
+fn walk_ranges(f: &mut Fixture, frames: usize) -> (f32, f32, f32) {
+    let mut arms = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    let mut eye = (f32::MAX, f32::MIN);
+    for _ in 0..frames {
+        f.frame(1.0 / 60.0);
+        let (a, e) = arms_and_eye(f);
+        arms = (arms.0.min(a.translation), arms.1.max(a.translation));
+        eye = (eye.0.min(e.z), eye.1.max(e.z));
+    }
+    (arms.1.x - arms.0.x, arms.1.z - arms.0.z, eye.1 - eye.0)
+}
+
+/// A movement clip that moves the root alone (the crippled leg's hurt clips' and the
+/// unarmed ones' shape, issues #4940 and #4682).
+fn root_only_move() -> Vec<u8> {
+    keyed("Root", &[(0.0, [0.0, 0.0, 0.0]), (0.35, [0.0, 10.0, 0.0]), (0.7, [0.0, 0.0, 0.0])])
+}
+
+#[test]
+fn a_root_only_move_clip_walks_the_plain_bob_into_the_arms_and_the_view() {
+    // Walking with a movement clip that leaves `Bip01 Translate` still: the plain bob
+    // swings and dips the arms at the footfalls and shares the dip with the view.
+    let mut f = Fixture::with_files(&[("locomotion/mtforward.kf", root_only_move())]);
+    advanced_movement(&mut f, false);
+    f.walk();
+    let (side, down, eye) = walk_ranges(&mut f, 300);
+    assert!(side >= 0.3, "the arms swing sideways: {side}");
+    assert!(down >= 0.08, "the arms dip: {down}");
+    assert!(eye >= 0.05, "the view shares the dip: {eye}");
+}
+
+#[test]
+fn a_move_clip_that_bobs_the_arms_itself_keeps_the_plain_bob_out() {
+    // The unhurt `1hpforward.kf` shape: the clip's own `Bip01 Translate` bob. The plain
+    // bob's gate sees the clip move the node and stands aside, so the arms ride the
+    // clip's curve alone, not twice over.
+    let own = keyed("Bip01 Translate", &[(0.0, [0.0, 0.0, 60.0]), (0.35, [0.5, 0.0, 59.9]), (0.7, [0.0, 0.0, 60.0])]);
+    let mut f = Fixture::with_files(&[("locomotion/mtforward.kf", own)]);
+    advanced_movement(&mut f, false);
+    f.walk();
+    let (side, down, _) = walk_ranges(&mut f, 300);
+    assert!((side - 0.5).abs() < 0.05, "the clip's own side swing, once over: {side}");
+    assert!((down - 0.1).abs() < 0.03, "the clip's own dip, once over: {down}");
+    assert_eq!(f.app.world().resource::<PlayerBody>().motion.plain.last, crate::plain_bob::PlainBobPose::NONE, "the plain bob stayed out");
+}
+
+#[test]
+fn weapon_inertia_leaves_no_plain_bob_behind() {
+    // Weapon Inertia on: the sway owns the arms' motion and the plain bob contributes
+    // nothing (the two never stack, `pose_rig`).
+    let mut f = Fixture::with_files(&[("locomotion/mtforward.kf", root_only_move())]);
+    advanced_movement(&mut f, true);
+    f.walk();
+    for _ in 0..300 {
+        f.frame(1.0 / 60.0);
+        assert_eq!(f.app.world().resource::<PlayerBody>().motion.plain.last, crate::plain_bob::PlainBobPose::NONE);
+    }
+}
+
+#[test]
+fn the_plain_bob_leaves_sneaking_standing_still_and_third_person_alone() {
+    // Sneaking (its own movement clips, root-only as well): the stance keeps it off.
+    let mut sneak = Fixture::with_files(&[("sneakmtforward.kf", root_only_move())]);
+    advanced_movement(&mut sneak, false);
+    sneak.app.world_mut().resource_mut::<nvf_play::control::PlayerControl>().sneak = true;
+    sneak.walk();
+    // Standing still: no movement clip plays at all.
+    let mut still = Fixture::with_files(&[("locomotion/mtforward.kf", root_only_move())]);
+    advanced_movement(&mut still, false);
+    // Third person: the arms rig is not the view's.
+    let mut third = Fixture::with_files(&[("locomotion/mtforward.kf", root_only_move())]);
+    advanced_movement(&mut third, false);
+    third.app.world_mut().resource_mut::<nvf_play::control::PlayerControl>().pov = nvf_play::control::Pov::Third;
+    third.walk();
+    for _ in 0..300 {
+        for f in [&mut sneak, &mut still, &mut third] {
+            f.frame(1.0 / 60.0);
+            assert_eq!(f.app.world().resource::<PlayerBody>().motion.plain.last, crate::plain_bob::PlainBobPose::NONE);
+        }
+    }
 }

@@ -1124,6 +1124,38 @@ Sources: `fnvtool nif stats` over every mesh archive of the base game and the ad
 - Weapons: WEAP `WNAM` "1st Person Model" names a STAT [documented: xEdit]; the 9mm
   pistol's is `1stPerson9mm` (0x000E7653), whose model is the same `9mm.NIF` with
   texture swaps (`MODS`).
+- **The limping movement clips carry no bob and no limp rhythm** (`#4940`) [observed:
+  `fnvtool nif decode` of the named `.kf` in `Fallout - Meshes.bsa`, 2026-11-28]:
+  `locomotion\hurt\1hpforward_hurt.kf` (cycle 0.833 s) and `hurt\1hpfastforward_hurt.kf`
+  (cycle 0.733 s) drive `Bip01` (root motion 66.18 and 118.64 units a cycle) and a
+  keyless `Bip01 NonAccum` only — nothing for `Camera1st`, `Bip01 Translate` or the
+  arms — so a limping pistol or melee weapon stands still against `Camera1st`
+  (`1hmforward_hurt.kf` is the same shape, 66.18 units a cycle). Their footfall keys
+  are `m:L` at 0.300 s and `m:R` at 0.700 s of each cycle (with `Enum: Left` at
+  0.233 s and `Enum: Right` at 0.633 s, the run's `Enum: Right` at 0.600 s): evenly
+  spaced, so the first-person hurt clips show no long-short limp rhythm.
+- **The unarmed hurt walk is the other way** [observed: `fnvtool nif decode`,
+  2026-11-28]: `hurt\mtforward_hurt.kf` (0.833 s) moves `Bip01 Translate` too — 25
+  keys, x −0.43..0.43, z −118.00..−117.82 about the node's rest (0, 0, −118) — with
+  the same 0.300/0.700 footfalls. So a limping rifle, which has no hurt clips of its
+  own and falls back to `hurt\mt*` (actors.md §8.11; the two-handed fallback, #4682),
+  bobs and a limping pistol does not.
+- **How the unhurt bob is stored** [observed: `fnvtool nif decode`, 2026-11-28]:
+  `locomotion\1hpforward.kf` (cycle 1.267 s, root 102.82 units) carries its bob as
+  spline-compressed transform interpolators (`NiBSplineCompTransformInterpolator`,
+  translation handles, quantized offset/half-range −1.774/1.967 on `Camera1st` and
+  −58.78/59.23 on `Bip01 Translate`, priority 30); `Bip01 Rotate` has only zero-value
+  keys (no motion). Footfall keys `m:1` at 0.433 s and `m:2` at 1.067 s. `Update.bsa`
+  holds no copy of the first-person movement clips (its 9 `_1stperson` `.kf` are the
+  two idles and seven aim or attack clips).
+- **The limping bob's cadence** [observed: the clips decoded above, the game's
+  `fMoveOneCrippledLegSpeedMult` (0.85, crippled-limbs.md §4) and the walk speed and
+  step dips of #4940's videos of the original; the cadence below is arithmetic on
+  those figures]: the crippled walk is 0.85 of the ~87 units a second walk, about 74
+  units a second; the hurt walk clip's root motion is 79.4 units a second (66.18 units
+  over its 0.833 s), so it plays at about 0.93× and the 0.833 s cycle becomes about
+  0.895 s. Two footfalls a cycle give about 2.2 dips a second, against the 2.01–2.12
+  the original shows with a crippled leg (#4940's videos).
 
 ### 9.13 NPC turn clips and the accumulation-root basis
 

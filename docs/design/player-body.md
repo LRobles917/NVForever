@@ -394,6 +394,39 @@ itself turns exactly as the mouse says.
 - A switch, off by default since 2026-11-16 (`--weapon-sway` / `--no-weapon-sway`), Weapon Inertia on the settings page (key
   `weapon-inertia`, "Weapon sway" and `weapon-sway` until 2026-11-15). The exit summary gives the most turn lag, the deepest bob and the
   deepest jump or landing dip.
+- **The plain bob** (`engine/nvforever/src/plain_bob.rs`, issue #4940) [hypothesis:
+  the original bobs everything by code, #4682's observer check]: with Weapon Inertia
+  off (the default) the movement clips own the arms' bob; wherever an active movement
+  clip leaves `Bip01 Translate` still — the crippled leg's `hurt\1hp*`/`hurt\1hm*`
+  clips, the `mt*` fallbacks (unarmed, two-handed weapons), a holstered arm — a
+  code-made bob plays the clips' own curve at the movement clips' own phase: a dip at
+  each footfall and one sway a stride, on the arms node and, its dip in antiphase, on
+  the camera node [observed: the unhurt walk's traced vertical range of the
+  hand against `Camera1st`, 0.40–0.43, is the arms' 0.19 + the camera's 0.22]. Family-wide (also
+  #4682's rifle and fists); clips that bob the arms themselves keep it out, their own
+  curve showing instead, and it is never stacked with a clip's bob or with Weapon
+  Inertia (the gates are complementary on `state.weapon_sway`). **The curve**
+  [observed: `fnvtool nif decode` of the `characters\_1stperson\locomotion` movement
+  clips, `Fallout - Meshes.bsa`, 2026-11-28; the ranges in #4942's pending
+  spec-notes]: the walk figures are the arms' 0.89 side swing a cycle and 0.19 dip a
+  footfall with the view's 0.22, and the side-steps' 0.30 / 0 / 0.225 [hypothesis: the
+  view's side reading]; the run figures are the decoded ranges' low ends [design:
+  measured on motion traces, 2026-11-29 — the unhurt run clip traces 0.580 side and
+  0.796 vertical at the hand, the low ends (0.58 side, 0.35 + 0.45 vertical); the mids
+  traced 14–26% over]. The share between the figures grows with the ground speed from
+  a walk's 85 units/s [observed: actors.md §8.1] to 300 [design], so a walk — the
+  crippled walk's 74 included — shows the walk figures in full. No weapon-weight
+  scaling [design: unobserved]; full size down the sights [design: unobserved in the
+  original]; none in the air or sneaking and not with `SetPCToddler`; the gate is
+  standing only, so swimming shows none either [unobserved in the original]. **While
+  limping** [observed: the traces of 2026-11-29, the `first-person-limp-bob` smoke
+  scenario]: the hand against `Camera1st` ranges 0.93 side and 0.47 vertical at 2.17
+  dips a second walking (the original's videos: 2.01–2.12, issue #4940) and 0.62/0.82
+  at 4.67 running; unhurt the clips' own bob traces 0.90/0.43 and 0.58/0.80. So the
+  limping bob keeps the unhurt bob's size and its own footfall cadence: "keeps bobbing
+  it" (#4940), one dip per footstep, with no limp rhythm (the hurt clips' footfalls
+  are evenly spaced, animation.md §9.5). The unhurt cadence gap against the original
+  (#4941) is not fixed here.
 
 ### 1.4a.2 Movement inertia and the eased crouch (owner, 2026-11-13)
 

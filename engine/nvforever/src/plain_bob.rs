@@ -56,7 +56,7 @@ const FADE_SECONDS: f32 = 0.15;
 /// 0.58–0.74 and 0.30; the walk figure is the range's middle]. The run figure is the
 /// range's low end [design: measured on the traces of 2026-11-29,
 /// `first-person-limp-bob-unhurt.csv` against `first-person-limp-bob.csv`: the unhurt
-/// run clip traces 0.580 side at the hand against the mid 0.66's 0.20 over it].
+/// run clip traces 0.580 side at the hand, the mid 0.66 sitting 14% over it].
 const ARMS_SIDE_WALK: f32 = 0.89;
 const ARMS_SIDE_RUN: f32 = 0.58;
 const ARMS_SIDE_STRAFE: f32 = 0.30;

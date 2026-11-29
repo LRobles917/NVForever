@@ -24,9 +24,10 @@
 //!   arm bob; clips that bob the arms themselves (the unhurt `1hp`/`1hm` ones) keep this
 //!   out, their own curve showing instead.
 //! - **Amplitudes** [observed: `fnvtool nif decode` of the `locomotion` movement clips,
-//!   `Fallout - Meshes.bsa`, 2026-11-28; the ranges of the decoded curves]: the walk and
-//!   run figures, between by the speed share ([`FULL_SPEED`], [`head_bob.rs`]'s), and the
-//!   side-steps' own figures while the movement is sideways. No weapon-weight scaling
+//!   `Fallout - Meshes.bsa`, 2026-11-28; the ranges of the decoded curves]: the walk's
+//!   figures up to a walk's pace and the run's at a run's, between by the speed share
+//!   ([`WALK_SPEED`] to [`FULL_SPEED`], [`head_bob.rs`]'s), and the side-steps' own
+//!   figures while the movement is sideways. No weapon-weight scaling
 //!   [design: unobserved]. Full size down the sights [design: unobserved in the
 //!   original; the clips' own bob shows through the aim clips the same size]. None in
 //!   the air or sneaking, and it fades in and out on [`FADE_SECONDS`]; switched off and
@@ -39,30 +40,41 @@
 
 use bevy::math::{Vec2, Vec3};
 
+/// The ground speed (units per second) of a walk: at it and below (any walk, the crippled
+/// walk's 74, a sidestep walk) the walk's and the side-steps' figures show in full
+/// [observed: actors.md §8.1's 85.3 units/s walk root motion].
+const WALK_SPEED: f32 = 85.0;
 /// The ground speed (units per second) at which the run's figures show in full: about a
-/// run [design: `head_bob.rs`'s FULL_SPEED; the walk figure is mostly shown at a walk's
-/// 87 units/s and the run figure at a run's 300].
+/// run [design: `head_bob.rs`'s FULL_SPEED; the share between the walk's and the run's
+/// figures grows with the speed from [`WALK_SPEED`] to this].
 const FULL_SPEED: f32 = 300.0;
 /// Seconds the bob takes to fade in and out (Weapon Inertia's switch, the stance, the
 /// air) [design: `view_sway.rs`'s fade].
 const FADE_SECONDS: f32 = 0.15;
 /// The arms' sideways swing over a cycle (units, the high above the low): walking,
 /// running and side-stepping [observed: `Bip01 Translate`'s decoded ranges, 0.88–0.90,
-/// 0.58–0.74 and 0.30; the middle of each range is used where the decode gave two].
+/// 0.58–0.74 and 0.30; the walk figure is the range's middle]. The run figure is the
+/// range's low end [design: measured on the traces of 2026-11-29,
+/// `first-person-limp-bob-unhurt.csv` against `first-person-limp-bob.csv`: the unhurt
+/// run clip traces 0.580 side at the hand against the mid 0.66's 0.20 over it].
 const ARMS_SIDE_WALK: f32 = 0.89;
-const ARMS_SIDE_RUN: f32 = 0.66;
+const ARMS_SIDE_RUN: f32 = 0.58;
 const ARMS_SIDE_STRAFE: f32 = 0.30;
 /// The arms' dip at each footfall over a cycle (units down from the rest; never above
 /// it): walking, running and side-stepping [observed: `Bip01 Translate`'s decoded
-/// vertical ranges, 0.19, 0.35–0.61 and 0].
+/// vertical ranges, 0.19, 0.35–0.61 and 0; the walk figure is the range's own]. The run
+/// figure is the range's low end [design: measured on the traces of 2026-11-29: the
+/// unhurt run's vertical at the hand, 0.796, is the low ends' sum (0.35 + 0.45), not the
+/// mids' (0.48 + 0.52)].
 const ARMS_DOWN_WALK: f32 = 0.19;
-const ARMS_DOWN_RUN: f32 = 0.48;
+const ARMS_DOWN_RUN: f32 = 0.35;
 const ARMS_DOWN_STRAFE: f32 = 0.0;
 /// The view's (`Camera1st`) dip, in antiphase with the arms' (its rise at the footfalls),
 /// over a cycle (units) [observed: `Camera1st`'s decoded vertical ranges, 0.22 walking
-/// and 0.45–0.58 running].
+/// and 0.45–0.58 running]; the run figure is the range's low end [design: measured on the
+/// traces of 2026-11-29, with `ARMS_DOWN_RUN`'s].
 const VIEW_DOWN_WALK: f32 = 0.22;
-const VIEW_DOWN_RUN: f32 = 0.52;
+const VIEW_DOWN_RUN: f32 = 0.45;
 const VIEW_DOWN_STRAFE: f32 = 0.0;
 /// The view's sideways swing over a cycle (units), side-stepping [observed: `Camera1st`'s
 /// decoded range of 0.22–0.23 sideways; taken as the sidesteps' figure [hypothesis: the
@@ -132,9 +144,9 @@ impl PlainBob {
         if !want && self.gain < crate::view_sway::GAIN_FLOOR {
             self.gain = 0.0;
         }
-        // The walk's figures at a walk, the run's at a run, between by the speed share;
-        // while the movement is sideways, the side-steps' own.
-        let running = (i.speed / FULL_SPEED).clamp(0.0, 1.0);
+        // The walk's figures up to a walk's pace and the run's at a run's, between by the
+        // speed share; while the movement is sideways, the side-steps' own.
+        let running = ((i.speed - WALK_SPEED) / (FULL_SPEED - WALK_SPEED)).clamp(0.0, 1.0);
         let across = i.strafe.clamp(0.0, 1.0);
         let mix = |walk: f32, run: f32, side: f32| {
             let ahead = walk + (run - walk) * running;
@@ -194,41 +206,48 @@ mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
-    fn input(phase: f32) -> PlainBobInput {
-        PlainBobInput { dt: DT, speed: FULL_SPEED, phase, strafe: 0.0, airborne: false, sneaking: false, on: true }
+    fn input(speed: f32, phase: f32) -> PlainBobInput {
+        PlainBobInput { dt: DT, speed, phase, strafe: 0.0, airborne: false, sneaking: false, on: true }
     }
 
     #[test]
     fn it_dips_at_each_footfall_and_swings_once_with_the_view_against_it() {
-        let mut b = PlainBob::default();
-        // Two cycles of 0.8 s at a run's figures, the fade in over the first second.
-        let poses: Vec<PlainBobPose> = (0..240).map(|f| b.first_person(input((f as f32 * DT / 0.8).fract()))).collect();
-        let late = &poses[120..];
-        let range = |f: fn(&PlainBobPose) -> f32| {
-            let xs: Vec<f32> = late.iter().map(f).collect();
-            xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
-        };
-        assert!((range(|p| p.arms.x) - ARMS_SIDE_RUN).abs() < 5e-3, "the arms swing their range once a cycle");
-        assert!((range(|p| p.arms.z) - ARMS_DOWN_RUN).abs() < 5e-3, "the arms dip their range twice a cycle");
-        // The dips are in antiphase: the hand's vertical range against the view is the
-        // sum of the two (the unhurt trace's 0.40 = 0.19 + 0.22 at a walk).
-        assert!((range(|p| p.arms.z - p.view.z) - (ARMS_DOWN_RUN + VIEW_DOWN_RUN)).abs() < 5e-3, "against the camera: the ranges add up");
-        // Lowest at the footfalls, the view highest there.
-        let mut at = |phase: f32| b.first_person(input(phase));
-        let footfall = at(crate::view_sway::FOOTFALL_PHASE);
-        let between = at(crate::view_sway::FOOTFALL_PHASE + 0.25);
-        assert!(footfall.arms.z < between.arms.z && footfall.view.z > between.view.z, "the footfall dips the arms and raises the view");
+        // At a walk's pace the walk's figures show in full and at a run's the run's
+        // (the gait mapping: `WALK_SPEED` to `FULL_SPEED`).
+        for (speed, side, down, view_down) in [
+            (WALK_SPEED, ARMS_SIDE_WALK, ARMS_DOWN_WALK, VIEW_DOWN_WALK),
+            (WALK_SPEED - 11.0, ARMS_SIDE_WALK, ARMS_DOWN_WALK, VIEW_DOWN_WALK), // the crippled walk
+            (FULL_SPEED, ARMS_SIDE_RUN, ARMS_DOWN_RUN, VIEW_DOWN_RUN),
+        ] {
+            let mut b = PlainBob::default();
+            let poses: Vec<PlainBobPose> = (0..240).map(|f| b.first_person(input(speed, (f as f32 * DT / 0.8).fract()))).collect();
+            let late = &poses[120..];
+            let range = |g: fn(&PlainBobPose) -> f32| {
+                let xs: Vec<f32> = late.iter().map(g).collect();
+                xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
+            };
+            assert!((range(|p| p.arms.x) - side).abs() < 5e-3, "at {speed} u/s the arms swing their range once a cycle");
+            assert!((range(|p| p.arms.z) - down).abs() < 5e-3, "at {speed} u/s the arms dip their range twice a cycle");
+            // The dips are in antiphase: the hand's vertical range against the view is
+            // the sum of the two (the unhurt trace's 0.40 = 0.19 + 0.22 at a walk).
+            assert!((range(|p| p.arms.z - p.view.z) - (down + view_down)).abs() < 5e-3, "at {speed} u/s against the camera: the ranges add up");
+            // Lowest at the footfalls, the view highest there.
+            let mut at = |phase: f32| b.first_person(input(speed, phase));
+            let footfall = at(crate::view_sway::FOOTFALL_PHASE);
+            let between = at(crate::view_sway::FOOTFALL_PHASE + 0.25);
+            assert!(footfall.arms.z < between.arms.z && footfall.view.z > between.view.z, "the footfall dips the arms and raises the view");
+        }
     }
 
     #[test]
     fn switched_off_it_fades_to_exactly_nothing() {
         let mut b = PlainBob::default();
         for f in 0..120 {
-            b.first_person(input((f as f32 * DT / 0.8).fract()));
+            b.first_person(input(WALK_SPEED, (f as f32 * DT / 0.8).fract()));
         }
         let mut exact_from = None;
         for f in 0..120 {
-            let p = b.first_person(PlainBobInput { on: false, ..input((f as f32 * DT / 0.8).fract()) });
+            let p = b.first_person(PlainBobInput { on: false, ..input(WALK_SPEED, (f as f32 * DT / 0.8).fract()) });
             match (p == PlainBobPose::NONE, exact_from) {
                 (true, None) => exact_from = Some(f),
                 (false, Some(from)) => panic!("exactly nothing from frame {from}, not at {f}: {p:?}"),
@@ -244,7 +263,7 @@ mod tests {
             let mut b = PlainBob::default();
             (0..120).fold(0.0f32, |m, f| {
                 let phase = (f as f32 * DT / 0.8).fract();
-                m.max(b.first_person(PlainBobInput { airborne, sneaking, ..input(phase) }).arms.length())
+                m.max(b.first_person(PlainBobInput { airborne, sneaking, ..input(WALK_SPEED, phase) }).arms.length())
             })
         };
         assert!(show(false, false) > 0.3, "walking bobs: {}", show(false, false));

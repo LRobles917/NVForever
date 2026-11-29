@@ -14113,7 +14113,7 @@ source = "issue #4940: a crippled leg stops the first-person weapon's bob; the o
 note = "the issue's repro: the pistol 000E3778 equipped from the start and drawn at 4 s, the console crippling the player's left leg at 3 s, then the player walking at 9 s, running at 16 s and stopping at 20 s. The hurt movement clips (locomotion/hurt/1hp*_hurt.kf) move the root only, so the plain bob plays the clips' bob curve on the arms and the view and reports its cadence and the arms' range against the camera at exit. The dips a second band is widened above the walk's [the original shows 2.01-2.12 walking, issue #4940's videos; a walk alone is 2.0-2.2 here] because the scripted run segment plays the hurt fast clip at the run's speed and pulls the eleven moving seconds' average up to about 3 a second. Never loosen the band to make a run pass: mark the expectation known_failing with the reason instead"
 areas = ["actors", "combat"]
 paths = ["engine/nvforever/src/plain_bob.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/main.rs", "engine/nvf-assets/src/anim_play.rs"]
-env = { NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_CONTROL = "4:weapon", NVF_PLAY_TEST_CONSOLE = "3:player.damageav LeftMobilityCondition 100;3.3:close", NVF_PLAY_TEST_MOVE = "9:1:0:walk,16:1:0,20:0:0" }
+env = { NVF_PLAY_TEST_MOTION_TRACE = "first-person-limp-bob.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_CONTROL = "4:weapon", NVF_PLAY_TEST_CONSOLE = "3:player.damageav LeftMobilityCondition 100;3.3:close", NVF_PLAY_TEST_MOVE = "9:1:0:walk,16:1:0,20:0:0" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12"]
 run_seconds = 23
 expect = [
@@ -14121,6 +14121,7 @@ expect = [
   { re = "movement: the player's legs allow 85% of the speed", label = "the player slows on a crippled leg before the walk" },
   { re = 'player First rig: limping Move\(Stand, \w+, false, Forward, Some\("1hp"\), true, false\) plays meshes.characters._1stperson.locomotion.hurt.1hpforward_hurt\.kf', label = "the arms rig limps walking on the pistol's hurt clip (root-only)" },
   { re = 'player First rig: limping Move\(Stand, \w+, true, Forward, Some\("1hp"\), true, false\) plays meshes.characters._1stperson.locomotion.hurt.1hpfastforward_hurt\.kf', label = "... and running on the hurt fast clip" },
+  { re = 'motion trace: writing', label = "the motion trace of the limp's bob is written" },
   { re = 'player plain bob summary: on, (?P<n>[\d.]+) dips a second at [\d.]+ u/s, arms [\d.]+ side and [\d.]+ vertical against the camera', range = [1.8, 3.6], label = "the plain bob keeps dipping at the stride's cadence while limping" },
 ]
 
